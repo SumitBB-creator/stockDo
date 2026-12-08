@@ -38,8 +38,11 @@ export default function GenerateBillPage() {
     const { toast } = useToast();
     const [customers, setCustomers] = useState<any[]>([]);
     const [selectedCustomer, setSelectedCustomer] = useState('');
-    const [month, setMonth] = useState<string>((new Date().getMonth() + 1).toString()); // Current month default? Usually previous.
-    const [year, setYear] = useState<string>(new Date().getFullYear().toString());
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const [month, setMonth] = useState<string>(currentMonth.toString());
+    const [year, setYear] = useState<string>(currentYear.toString());
 
     const [previewData, setPreviewData] = useState<any>(null);
     const [loading, setLoading] = useState(false);
@@ -135,7 +138,7 @@ export default function GenerateBillPage() {
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
+                                {Array.from({ length: parseInt(year) === currentYear ? currentMonth : 12 }, (_, i) => i + 1).map(m => (
                                     <SelectItem key={m} value={m.toString()}>{format(new Date(2000, m - 1, 1), 'MMMM')}</SelectItem>
                                 ))}
                             </SelectContent>
@@ -143,12 +146,21 @@ export default function GenerateBillPage() {
                     </div>
                     <div className="space-y-2">
                         <label className="text-sm font-medium">Year</label>
-                        <Select value={year} onValueChange={(v) => { setYear(v); setPreviewData(null); }}>
+                        <Select
+                            value={year}
+                            onValueChange={(v) => {
+                                setYear(v);
+                                if (parseInt(v) === currentYear && parseInt(month) > currentMonth) {
+                                    setMonth(currentMonth.toString());
+                                }
+                                setPreviewData(null);
+                            }}
+                        >
                             <SelectTrigger>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {[2024, 2025, 2026].map(y => (
+                                {Array.from({ length: Math.max(1, currentYear - 2024 + 1) }, (_, i) => 2024 + i).map(y => (
                                     <SelectItem key={y} value={y.toString()}>{y}</SelectItem>
                                 ))}
                             </SelectContent>

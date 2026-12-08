@@ -52,9 +52,15 @@ export default function CustomizeBillingPage() {
         }
     };
 
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+
     const handlePreview = async () => {
         if (!selectedCustomerId || !fromDate || !toDate) {
             toast({ title: "Error", description: "Please select a customer and date range", variant: "destructive" });
+            return;
+        }
+        if (fromDate > todayStr || toDate > todayStr) {
+            toast({ title: "Error", description: "Dates cannot be beyond today's date", variant: "destructive" });
             return;
         }
         if (new Date(fromDate) > new Date(toDate)) {
@@ -134,7 +140,7 @@ export default function CustomizeBillingPage() {
                     <Label htmlFor="fromDate">From Date</Label>
                     <DatePicker
                         id="fromDate"
-                        
+                        max={todayStr}
                         value={fromDate}
                         onChange={(e: any) => { setFromDate(e.target.value); setPreview(null); }}
                     />
@@ -143,7 +149,7 @@ export default function CustomizeBillingPage() {
                     <Label htmlFor="toDate">To Date</Label>
                     <DatePicker
                         id="toDate"
-                        
+                        max={todayStr}
                         value={toDate}
                         onChange={(e: any) => { setToDate(e.target.value); setPreview(null); }}
                     />

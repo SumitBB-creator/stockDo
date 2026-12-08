@@ -19,9 +19,19 @@ export interface DatePickerProps extends Omit<React.InputHTMLAttributes<HTMLInpu
 }
 
 export const DatePicker = React.forwardRef<HTMLButtonElement, DatePickerProps>(
-  ({ value, onChange, className, disabled, id, ...props }, ref) => {
+  ({ value, onChange, className, disabled, id, max, min, ...props }, ref) => {
     // Attempt to parse existing string date
     const date = value ? parseISO(value) : undefined;
+    const maxDate = typeof max === 'string' && max ? parseISO(max) : undefined;
+    const minDate = typeof min === 'string' && min ? parseISO(min) : undefined;
+
+    const calendarDisabled = React.useMemo(() => {
+      if (disabled) return true;
+      const matchers: any[] = [];
+      if (maxDate && !isNaN(maxDate.getTime())) matchers.push({ after: maxDate });
+      if (minDate && !isNaN(minDate.getTime())) matchers.push({ before: minDate });
+      return matchers.length > 0 ? matchers : undefined;
+    }, [disabled, maxDate, minDate]);
 
     return (
       <Popover>
@@ -51,7 +61,7 @@ export const DatePicker = React.forwardRef<HTMLButtonElement, DatePickerProps>(
                 onChange({ target: { value: format(newDate, 'yyyy-MM-dd') } })
               }
             }}
-            disabled={disabled}
+            disabled={calendarDisabled}
             initialFocus
           />
         </PopoverContent>

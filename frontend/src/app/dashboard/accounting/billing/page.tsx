@@ -153,6 +153,10 @@ export default function MonthlyBillingPage() {
     };
 
     const handleFinalize = async () => {
+        if (isFutureMonth) {
+            toast({ title: "Error", description: "Cannot finalize bills for a future month", variant: "destructive" });
+            return;
+        }
         if (selectedIds.size === 0) {
             toast({ title: "Error", description: "Please select at least one customer", variant: "destructive" });
             return;
@@ -190,6 +194,12 @@ export default function MonthlyBillingPage() {
         }
     };
 
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const isCurrentOrFutureMonth = year > currentYear || (year === currentYear && month >= currentMonth);
+    const isFutureMonth = year > currentYear || (year === currentYear && month > currentMonth);
+
     const prevMonth = subMonths(selectedDate, 1);
     const nextMonth = addMonths(selectedDate, 1);
     const currentList = activeTab === 'unprepared' ? unbilledCustomers : preparedBills;
@@ -226,15 +236,17 @@ export default function MonthlyBillingPage() {
                     {format(selectedDate, 'MMMM yyyy')}
                 </div>
 
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-xs"
-                    onClick={() => setSelectedDate(nextMonth)}
-                >
-                    {format(nextMonth, 'MMM yyyy')}
-                    <ChevronRight className="h-4 w-4 ml-1" />
-                </Button>
+                {!isCurrentOrFutureMonth && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs"
+                        onClick={() => setSelectedDate(nextMonth)}
+                    >
+                        {format(nextMonth, 'MMM yyyy')}
+                        <ChevronRight className="h-4 w-4 ml-1" />
+                    </Button>
+                )}
             </div>
 
             {/* Tabs */}
@@ -381,7 +393,7 @@ export default function MonthlyBillingPage() {
                 {activeTab === 'unprepared' ? (
                     <Button
                         onClick={handleFinalize}
-                        disabled={selectedIds.size === 0 || finalizing}
+                        disabled={selectedIds.size === 0 || finalizing || isFutureMonth}
                     >
                         {finalizing ? (
                             <>

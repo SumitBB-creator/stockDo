@@ -21,24 +21,63 @@ const CUSTOMER_BILLING_SUMMARY_SELECT = {
 export class BillingService {
     constructor(private prisma: PrismaService) { }
 
+    private getRunningMtrFactor(materialName: string, unit: string): number {
+        if (unit?.trim().toLowerCase() !== 'nos/running mtr' || !/mtr/i.test(materialName)) {
+            return 1;
+        }
+        // Prefer number immediately before "mtr" (e.g., "Pipe 3 Mtr", "3Mtr", "3.5 mtr", ".5 Mtr", "6-Mtr")
+        const beforeMtr = materialName.match(/(\d+(?:\.\d+)?|\.\d+)\s*-?\s*mtr/i);
+        if (beforeMtr) {
+            const val = parseFloat(beforeMtr[1]);
+            return val > 0 ? val : 1;
+        }
+        // Fallback: number immediately after "mtr" (e.g., "Mtr 3", "Mtr-3.5")
+        const afterMtr = materialName.match(/mtr\s*[-:]?\s*(\d+(?:\.\d+)?|\.\d+)/i);
+        if (afterMtr) {
+            const val = parseFloat(afterMtr[1]);
+            return val > 0 ? val : 1;
+        }
+        // Final fallback: standalone number not tied to another unit (e.g., ignores "40mm", "10kg")
+        const anyNum = materialName.match(/(?<!\d)(\d+(?:\.\d+)?|\.\d+)(?!\d|\s*(?:mm|cm|km|ft|inch|in|kg|gm|g)\b)/i);
+        if (anyNum) {
+            const val = parseFloat(anyNum[1]);
+            return val > 0 ? val : 1;
+        }
+        return 1;
+    }
+
     private buildRatesMap(agreementItems: any[]) {
-        const rates = new Map<string, { rate: number, name: string, unit: string, hsn: string, sac: string }>();
+        const rates = new Map<string, { rate: number, name: string, unit: string, hsn: string, sac: string, mtrFactor: number }>();
         agreementItems.forEach(item => {
+            const name = item.material?.name || 'Unknown';
+            const unit = item.rateAppliedAs || 'Nos/Days';
             rates.set(item.materialId, {
                 rate: item.hireRate,
-                name: item.material?.name || 'Unknown',
-                unit: item.rateAppliedAs || 'Nos/Days',
+                name,
+                unit,
                 hsn: item.material?.hsn || '',
                 sac: item.material?.sac || '',
+                mtrFactor: this.getRunningMtrFactor(name, unit),
             });
         });
         return rates;
+    }
+
+    private isFutureMonth(month: number, year: number): boolean {
+        const now = new Date();
+        const currentYear = now.getFullYear();
+        const currentMonth = now.getMonth() + 1;
+        return year > currentYear || (year === currentYear && month > currentMonth);
     }
 
     /**
      * List all customers with active agreements who haven't been billed for the given month.
      */
     async getUnbilledCustomers(month: number, year: number) {
+        if (this.isFutureMonth(month, year)) {
+            return [];
+        }
+
         const startDate = new Date(year, month - 1, 1);
         const endDate = new Date(year, month, 0); // Last day of month
         const today = new Date();
@@ -396,6 +435,10 @@ export class BillingService {
      * Generate bill preview for a customer for a given month.
      */
     async generateBill(customerId: string, month: number, year: number) {
+        if (this.isFutureMonth(month, year)) {
+            throw new BadRequestException('Cannot generate bill for a future month');
+        }
+
         const startDate = new Date(year, month - 1, 1);
         const endDate = new Date(year, month, 0);
         const today = new Date();
@@ -410,6 +453,11 @@ export class BillingService {
     async generateBillCustomRange(customerId: string, fromDate: Date, toDate: Date) {
         const startDate = new Date(fromDate);
         const endDate = endOfDay(new Date(toDate));
+        const maxEnd = endOfDay(new Date());
+
+        if (startDate > maxEnd || startOfDay(new Date(toDate)) > maxEnd) {
+            throw new BadRequestException('Cannot generate bill beyond the current date');
+        }
 
         return this.buildBillPreview(customerId, startDate, endDate);
     }
@@ -438,7 +486,7 @@ export class BillingService {
         startDate: Date,
         endDate: Date,
         challans: any[],
-        rates: Map<string, { rate: number, name: string, unit: string, hsn: string, sac: string }>
+        rates: Map<string, { rate: number, name: string, unit: string, hsn: string, sac: string, mtrFactor?: number }>
     ) {
         const billItems: any[] = [];
 
@@ -507,7 +555,9 @@ export class BillingService {
                 if (days > 0) {
                     const rateInfo = rates.get(materialId);
                     const rate = rateInfo?.rate || 0;
-                    const no = active.balance * days;
+                    const mtrFactor = rateInfo?.mtrFactor || 1;
+                    const rawNo = active.balance * days * mtrFactor;
+                    const no = mtrFactor === 1 ? rawNo : Math.round(rawNo * 10000) / 10000;
                     const matName = rateInfo?.name || 'Unknown';
 
                     billItems.push({
@@ -639,6 +689,10 @@ export class BillingService {
      * Finalize bills for multiple customers at once.
      */
     async finalizeBills(customerIds: string[], month: number, year: number) {
+        if (this.isFutureMonth(month, year)) {
+            throw new BadRequestException('Cannot finalize bills for a future month');
+        }
+
         const results: any[] = [];
 
         for (const customerId of customerIds) {
