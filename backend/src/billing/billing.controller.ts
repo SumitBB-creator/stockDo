@@ -29,8 +29,9 @@ export class BillingController {
     async getBillsByMonth(
         @Query('month') month: number,
         @Query('year') year: number,
+        @Query('includeItems') includeItems?: string,
     ) {
-        return this.billingService.getBillsByMonth(Number(month), Number(year));
+        return this.billingService.getBillsByMonth(Number(month), Number(year), includeItems === 'true');
     }
 
     // Filter finalized bills based on dynamic parameters

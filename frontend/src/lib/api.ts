@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '@/store/auth-store';
+import { useBillingCacheStore } from '@/store/billing-cache-store';
 
 export const api = axios.create({
     baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:3001/api/v1',
@@ -127,16 +128,19 @@ export const fetchAgreement = async (id: string) => {
 
 export const createAgreement = async (data: any) => {
     const response = await api.post('/agreements', data);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
 export const updateAgreement = async (id: string, data: any) => {
     const response = await api.patch(`/agreements/${id}`, data);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
 export const deleteAgreement = async (id: string) => {
     const response = await api.delete(`/agreements/${id}`);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
@@ -170,16 +174,19 @@ export const fetchNextChallanNumber = async (type: 'ISSUE' | 'RETURN') => {
 
 export const createChallan = async (data: any) => {
     const response = await api.post('/challans', data);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
 export const updateChallan = async (id: string, data: any) => {
     const response = await api.patch(`/challans/${id}`, data);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
 export const deleteChallan = async (id: string) => {
     const response = await api.delete(`/challans/${id}`);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
@@ -209,13 +216,13 @@ export const fetchTransportationChallans = async (filters: { year?: string; mont
 };
 
 // Billing
-export const fetchUnbilledCustomers = async (month: number, year: number) => {
-    const response = await api.get('/billing/unbilled', { params: { month, year } });
+export const fetchUnbilledCustomers = async (month: number, year: number, signal?: AbortSignal) => {
+    const response = await api.get('/billing/unbilled', { params: { month, year }, signal });
     return response.data;
 };
 
-export const fetchBillsByMonth = async (month: number, year: number) => {
-    const response = await api.get('/billing', { params: { month, year } });
+export const fetchBillsByMonth = async (month: number, year: number, signal?: AbortSignal) => {
+    const response = await api.get('/billing', { params: { month, year }, signal });
     return response.data;
 };
 
@@ -238,16 +245,19 @@ export const previewBill = async (customerId: string, month: number, year: numbe
 
 export const finalizeBills = async (customerIds: string[], month: number, year: number) => {
     const response = await api.post('/billing/finalize', { customerIds, month, year });
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
 export const cancelBill = async (id: string) => {
     const response = await api.patch(`/billing/${id}/cancel`);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
 export const createBill = async (data: any) => {
     const response = await api.post('/billing', data);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
@@ -258,6 +268,7 @@ export const previewCustomBill = async (customerId: string, fromDate: string, to
 
 export const finalizeCustomBill = async (customerId: string, fromDate: string, toDate: string) => {
     const response = await api.post('/billing/finalize-custom', { customerId, fromDate, toDate });
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 
@@ -328,6 +339,7 @@ export const fetchTransfer = async (id: string) => {
 
 export const createTransfer = async (data: any) => {
     const response = await api.post('/transfers', data);
+    useBillingCacheStore.getState().invalidateAll();
     return response.data;
 };
 

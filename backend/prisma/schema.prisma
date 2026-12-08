@@ -318,6 +318,7 @@ model Agreement {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([status, customerId])
   @@map("agreements")
 }
 
@@ -337,6 +338,7 @@ model AgreementItem {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([agreementId])
   @@map("agreement_items")
 }
 
@@ -407,6 +409,8 @@ model Challan {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([customerId, date])
+  @@index([type, date])
   @@map("challans")
 }
 
@@ -474,6 +478,7 @@ model ChallanItem {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([challanId])
   @@map("challan_items")
 }
 
@@ -515,6 +520,9 @@ model Bill {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([status, dateFrom, dateTo])
+  @@index([customerId])
+  @@index([createdAt])
   @@map("bills")
 }
 
@@ -539,6 +547,7 @@ model BillItem {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([billId])
   @@map("bill_items")
 }
 
@@ -567,6 +576,8 @@ model Transaction {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([ledgerAccountId, type, date])
+  @@index([referenceId])
   @@map("transactions")
 }
 

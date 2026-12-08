@@ -2,9 +2,38 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { PrismaService } from '../prisma/prisma.service';
 import { startOfDay, endOfDay, addDays, isBefore, differenceInDays, format } from 'date-fns';
 
+const CUSTOMER_BILLING_SUMMARY_SELECT = {
+    id: true,
+    name: true,
+    relationType: true,
+    relationName: true,
+    siteAddress: true,
+    siteCity: true,
+    siteState: true,
+    sitePin: true,
+    officeAddress: true,
+    officeCity: true,
+    officeState: true,
+    officePin: true,
+} as const;
+
 @Injectable()
 export class BillingService {
     constructor(private prisma: PrismaService) { }
+
+    private buildRatesMap(agreementItems: any[]) {
+        const rates = new Map<string, { rate: number, name: string, unit: string, hsn: string, sac: string }>();
+        agreementItems.forEach(item => {
+            rates.set(item.materialId, {
+                rate: item.hireRate,
+                name: item.material?.name || 'Unknown',
+                unit: item.rateAppliedAs || 'Nos/Days',
+                hsn: item.material?.hsn || '',
+                sac: item.material?.sac || '',
+            });
+        });
+        return rates;
+    }
 
     /**
      * List all customers with active agreements who haven't been billed for the given month.
@@ -15,57 +44,120 @@ export class BillingService {
         const today = new Date();
         const toDate = isBefore(today, endDate) ? today : endDate;
 
-        // Get all customers with active agreements
-        const agreements = await this.prisma.agreement.findMany({
-            where: { status: 'Active' },
-            include: { customer: true },
-        });
-
-        // Get all bills for this month (non-cancelled)
-        const existingBills = await this.prisma.bill.findMany({
-            where: {
-                dateFrom: { gte: startDate },
-                dateTo: { lte: endDate },
-                status: { not: 'CANCELLED' },
-            },
-        });
+        // Fetch active agreements (with customer summary & rate items) and existing month bills in parallel
+        const [agreements, existingBills] = await Promise.all([
+            this.prisma.agreement.findMany({
+                where: { status: 'Active' },
+                select: {
+                    id: true,
+                    customerId: true,
+                    customer: { select: CUSTOMER_BILLING_SUMMARY_SELECT },
+                    items: {
+                        select: {
+                            materialId: true,
+                            hireRate: true,
+                            rateAppliedAs: true,
+                            material: {
+                                select: { name: true, hsn: true, sac: true },
+                            },
+                        },
+                    },
+                },
+            }),
+            this.prisma.bill.findMany({
+                where: {
+                    dateFrom: { gte: startDate },
+                    dateTo: { lte: endDate },
+                    status: { not: 'CANCELLED' },
+                },
+                select: { customerId: true },
+            }),
+        ]);
 
         const billedCustomerIds = new Set(existingBills.map(b => b.customerId));
+        const unbilledAgreements = agreements.filter(a => !billedCustomerIds.has(a.customerId));
 
-        // Get customers who have at least one ISSUE challan on or before the end of the billing month
-        const challans = await this.prisma.challan.findMany({
+        if (unbilledAgreements.length === 0) {
+            return [];
+        }
+
+        // Preserve findFirst semantics when resolving rates per customer
+        const firstAgreementByCustomer = new Map<string, typeof unbilledAgreements[number]>();
+        for (const a of unbilledAgreements) {
+            if (!firstAgreementByCustomer.has(a.customerId)) {
+                firstAgreementByCustomer.set(a.customerId, a);
+            }
+        }
+
+        const candidateCustomerIds = Array.from(firstAgreementByCustomer.keys());
+
+        // Single bulk query for all candidate customers' challans up to toDate
+        const allChallans = await this.prisma.challan.findMany({
             where: {
-                type: 'ISSUE',
+                customerId: { in: candidateCustomerIds },
                 date: { lte: toDate },
             },
-            select: { customerId: true },
+            select: {
+                customerId: true,
+                date: true,
+                type: true,
+                transportationCost: true,
+                greenTax: true,
+                items: {
+                    select: {
+                        materialId: true,
+                        quantity: true,
+                    },
+                },
+            },
+            orderBy: { date: 'asc' },
         });
 
-        const customersWithStock = new Set(challans.map(c => c.customerId));
+        // Group challans by customerId and track who has at least one ISSUE challan
+        const challansByCustomer = new Map<string, typeof allChallans>();
+        const customersWithStock = new Set<string>();
 
-        // Filter to only those without an existing bill
-        const unbilledAgreements = agreements.filter(a => !billedCustomerIds.has(a.customerId) && customersWithStock.has(a.customerId));
+        for (const ch of allChallans) {
+            if (ch.type === 'ISSUE') {
+                customersWithStock.add(ch.customerId);
+            }
+            let list = challansByCustomer.get(ch.customerId);
+            if (!list) {
+                list = [];
+                challansByCustomer.set(ch.customerId, list);
+            }
+            list.push(ch);
+        }
 
         const billableCustomers: any[] = [];
 
-        // Run a lightweight preview calculation to ensure they actually have a bill > 0 this month
         for (const a of unbilledAgreements) {
-            try {
-                const preview = await this.generateBill(a.customerId, month, year);
-                // Only include if there is actually an amount to bill (rent + transport + green tax)
-                const checkTotal = preview.totalAmount + (preview.transportationCost || 0) + (preview.greenTax || 0);
-                if (checkTotal > 0) {
-                    billableCustomers.push({
-                        customerId: a.customerId,
-                        customer: a.customer,
-                        agreementId: a.id,
-                        fromDate: preview.period.start,
-                        toDate: preview.period.end,
-                    });
-                }
-            } catch (error) {
-                // If generation errors out (e.g. no agreement items found), skip them
-                continue;
+            if (!customersWithStock.has(a.customerId)) continue;
+
+            const customerChallans = challansByCustomer.get(a.customerId);
+            if (!customerChallans || customerChallans.length === 0) continue;
+
+            const rateSourceAgreement = firstAgreementByCustomer.get(a.customerId) || a;
+            const rates = this.buildRatesMap(rateSourceAgreement.items);
+            const periodData = this.calculateHandlingPeriods(startDate, toDate, customerChallans, rates);
+
+            let transportationCost = 0;
+            let greenTax = 0;
+            for (const c of customerChallans) {
+                transportationCost += c.transportationCost || 0;
+                greenTax += c.greenTax || 0;
+            }
+
+            // Only include if there is actually an amount to bill (rent + transport + green tax)
+            const checkTotal = periodData.totalAmount + transportationCost + greenTax;
+            if (checkTotal > 0) {
+                billableCustomers.push({
+                    customerId: a.customerId,
+                    customer: a.customer,
+                    agreementId: a.id,
+                    fromDate: periodData.period.start,
+                    toDate: periodData.period.end,
+                });
             }
         }
 
@@ -73,16 +165,40 @@ export class BillingService {
     }
 
     /**
-     * List all bills for a given month.
+     * List all active bills for a given month.
      */
-    async getBillsByMonth(month: number, year: number) {
+    async getBillsByMonth(month: number, year: number, includeItems = false) {
         const startDate = new Date(year, month - 1, 1);
         const endDate = new Date(year, month, 0);
+
+        if (!includeItems) {
+            return this.prisma.bill.findMany({
+                where: {
+                    dateFrom: { gte: startDate },
+                    dateTo: { lte: endDate },
+                    status: { not: 'CANCELLED' },
+                },
+                select: {
+                    id: true,
+                    billNumber: true,
+                    customerId: true,
+                    dateFrom: true,
+                    dateTo: true,
+                    totalAmount: true,
+                    grandTotal: true,
+                    status: true,
+                    createdAt: true,
+                    customer: { select: CUSTOMER_BILLING_SUMMARY_SELECT },
+                },
+                orderBy: { createdAt: 'desc' },
+            });
+        }
 
         const bills = await this.prisma.bill.findMany({
             where: {
                 dateFrom: { gte: startDate },
                 dateTo: { lte: endDate },
+                status: { not: 'CANCELLED' },
             },
             include: {
                 customer: true,
@@ -95,19 +211,21 @@ export class BillingService {
         const materialIds = new Set<string>();
         bills.forEach(b => b.items.forEach(i => i.materialId && materialIds.add(i.materialId)));
 
-        const materials = await this.prisma.material.findMany({
-            where: { id: { in: Array.from(materialIds) } },
-            select: { id: true, hsn: true, sac: true }
-        });
-
-        const matMap = new Map(materials.map(m => [m.id, m]));
-
-        bills.forEach(b => {
-            b.items = b.items.map(item => {
-                const mat = item.materialId ? matMap.get(item.materialId) : null;
-                return { ...item, hsn: mat?.hsn || mat?.sac || '' };
+        if (materialIds.size > 0) {
+            const materials = await this.prisma.material.findMany({
+                where: { id: { in: Array.from(materialIds) } },
+                select: { id: true, hsn: true, sac: true }
             });
-        });
+
+            const matMap = new Map(materials.map(m => [m.id, m]));
+
+            bills.forEach(b => {
+                b.items = b.items.map(item => {
+                    const mat = item.materialId ? matMap.get(item.materialId) : null;
+                    return { ...item, hsn: mat?.hsn || mat?.sac || '' };
+                });
+            });
+        }
 
         return bills;
     }
@@ -217,114 +335,31 @@ export class BillingService {
         return bill;
     }
 
-    /**
-     * Generate bill preview for a customer for a given month.
-     */
-    async generateBill(customerId: string, month: number, year: number) {
-        const startDate = new Date(year, month - 1, 1);
-        const endDate = new Date(year, month, 0);
-        const today = new Date();
-        const toDate = isBefore(today, endDate) ? today : endDate;
-
-        // Fetch Customer & Agreement
-        const agreement = await this.prisma.agreement.findFirst({
-            where: { customerId, status: 'Active' },
-            include: { items: { include: { material: true } } },
-        });
-
-        if (!agreement) {
-            throw new NotFoundException('No active agreement found for this customer');
-        }
-
-        // Map Item Rates & Material Names
-        const rates = new Map<string, { rate: number, name: string, unit: string, hsn: string, sac: string }>();
-        agreement.items.forEach(item => {
-            rates.set(item.materialId, {
-                rate: item.hireRate,
-                name: item.material.name,
-                unit: item.rateAppliedAs || 'Nos/Days',
-                hsn: item.material.hsn || '',
-                sac: item.material.sac || '',
-            });
-        });
-
-        // Fetch Stock Movements (Challans) up to toDate
-        const challans = await this.prisma.challan.findMany({
-            where: {
-                customerId,
-                date: { lte: toDate },
-            },
-            include: { items: true },
-            orderBy: { date: 'asc' },
-        });
-
-        // Calculate Daily Balances & Rent
-        const periodData = this.calculateHandlingPeriods(startDate, toDate, challans, rates);
-
-        const transportationCost = challans.reduce((sum, c) => sum + (c.transportationCost || 0), 0);
-        const transportationCount = challans.filter(c => c.transportationCost && c.transportationCost > 0).length;
-
-        const greenTax = challans.reduce((sum, c) => sum + (c.greenTax || 0), 0);
-        const greenTaxCount = challans.filter(c => c.greenTax && c.greenTax > 0).length;
-
-        const customerRec = await this.prisma.customer.findUnique({ where: { id: customerId } });
-        const ledgerAccountId = customerRec?.ledgerAccountId || customerId;
-        const advanceReceipts = await this.prisma.transaction.findMany({
-            where: {
-                ledgerAccountId,
-                type: 'RECEIPT',
-                date: { gte: startDate, lte: toDate },
-                linkedBillId: null
-            }
-        });
-        const advanceAmount = advanceReceipts.reduce((sum, t) => sum + t.amount, 0);
-
-        return {
-            customerId,
-            ...periodData,
-            transportationCost,
-            transportationCount,
-            greenTax,
-            greenTaxCount,
-            advanceAmount,
-            advanceReceiptIds: advanceReceipts.map(r => r.id),
-            generatedAt: new Date(),
-        };
-    }
-
-    /**
-     * Generate bill for a customer with a custom date range.
-     */
-    async generateBillCustomRange(customerId: string, fromDate: Date, toDate: Date) {
-        const startDate = new Date(fromDate);
-        const endDate = endOfDay(new Date(toDate));
-
-        const agreement = await this.prisma.agreement.findFirst({
-            where: { customerId, status: 'Active' },
-            include: { items: { include: { material: true } } },
-        });
+    private async buildBillPreview(customerId: string, startDate: Date, endDate: Date) {
+        const [agreement, challans, customerRec] = await Promise.all([
+            this.prisma.agreement.findFirst({
+                where: { customerId, status: 'Active' },
+                include: { items: { include: { material: true } } },
+            }),
+            this.prisma.challan.findMany({
+                where: {
+                    customerId,
+                    date: { lte: endDate },
+                },
+                include: { items: true },
+                orderBy: { date: 'asc' },
+            }),
+            this.prisma.customer.findUnique({
+                where: { id: customerId },
+                select: { ledgerAccountId: true },
+            }),
+        ]);
 
         if (!agreement) {
             throw new NotFoundException('No active agreement found for this customer');
         }
 
-        const rates = new Map<string, { rate: number, name: string, unit: string, hsn: string, sac: string }>();
-        agreement.items.forEach(item => {
-            rates.set(item.materialId, {
-                rate: item.hireRate,
-                name: item.material.name,
-                unit: item.rateAppliedAs || 'Nos/Days',
-                hsn: item.material.hsn || '',
-                sac: item.material.sac || '',
-            });
-        });
-
-        const challans = await this.prisma.challan.findMany({
-            where: { customerId, date: { lte: endDate } },
-            include: { items: true },
-            orderBy: { date: 'asc' },
-        });
-
+        const rates = this.buildRatesMap(agreement.items);
         const periodData = this.calculateHandlingPeriods(startDate, endDate, challans, rates);
 
         const transportationCost = challans.reduce((sum, c) => sum + (c.transportationCost || 0), 0);
@@ -333,7 +368,6 @@ export class BillingService {
         const greenTax = challans.reduce((sum, c) => sum + (c.greenTax || 0), 0);
         const greenTaxCount = challans.filter(c => c.greenTax && c.greenTax > 0).length;
 
-        const customerRec = await this.prisma.customer.findUnique({ where: { id: customerId } });
         const ledgerAccountId = customerRec?.ledgerAccountId || customerId;
         const advanceReceipts = await this.prisma.transaction.findMany({
             where: {
@@ -356,6 +390,28 @@ export class BillingService {
             advanceReceiptIds: advanceReceipts.map(r => r.id),
             generatedAt: new Date(),
         };
+    }
+
+    /**
+     * Generate bill preview for a customer for a given month.
+     */
+    async generateBill(customerId: string, month: number, year: number) {
+        const startDate = new Date(year, month - 1, 1);
+        const endDate = new Date(year, month, 0);
+        const today = new Date();
+        const toDate = isBefore(today, endDate) ? today : endDate;
+
+        return this.buildBillPreview(customerId, startDate, toDate);
+    }
+
+    /**
+     * Generate bill for a customer with a custom date range.
+     */
+    async generateBillCustomRange(customerId: string, fromDate: Date, toDate: Date) {
+        const startDate = new Date(fromDate);
+        const endDate = endOfDay(new Date(toDate));
+
+        return this.buildBillPreview(customerId, startDate, endDate);
     }
 
     /**
@@ -386,10 +442,34 @@ export class BillingService {
     ) {
         const billItems: any[] = [];
 
-        // 1. Calculate Opening Stock as of startDate
+        // 1. Calculate Opening Stock as of startDate & bucket in-period challans by day
         const stockState = new Map<string, number>();
+        const startDayTime = startOfDay(startDate).getTime();
+        const endDayTime = startOfDay(endDate).getTime();
 
-        const historyChallans = challans.filter(c => isBefore(startOfDay(new Date(c.date)), startOfDay(startDate)));
+        const historyChallans: any[] = [];
+        const challansByDay = new Map<number, any[]>();
+        let firstChallanInPeriod: any = null;
+
+        for (const c of challans) {
+            const cDate = new Date(c.date);
+            const cDayTime = startOfDay(cDate).getTime();
+            if (cDayTime < startDayTime) {
+                historyChallans.push(c);
+            } else {
+                if (!firstChallanInPeriod && !isBefore(cDate, startDate) && cDate <= endDate) {
+                    firstChallanInPeriod = c;
+                }
+                if (cDayTime <= endDayTime) {
+                    let bucket = challansByDay.get(cDayTime);
+                    if (!bucket) {
+                        bucket = [];
+                        challansByDay.set(cDayTime, bucket);
+                    }
+                    bucket.push(c);
+                }
+            }
+        }
 
         historyChallans.forEach(challan => {
             if (challan.type === 'ISSUE') {
@@ -409,11 +489,8 @@ export class BillingService {
         const hasOpeningStock = Array.from(stockState.values()).some(balance => balance > 0);
         let actualStartDate = startDate;
 
-        if (!hasOpeningStock) {
-            const firstChallanInPeriod = challans.find(c => !isBefore(new Date(c.date), startDate) && new Date(c.date) <= endDate);
-            if (firstChallanInPeriod) {
-                actualStartDate = startOfDay(new Date(firstChallanInPeriod.date));
-            }
+        if (!hasOpeningStock && firstChallanInPeriod) {
+            actualStartDate = startOfDay(new Date(firstChallanInPeriod.date));
         }
 
         let currentDate = new Date(actualStartDate);
@@ -462,13 +539,11 @@ export class BillingService {
             }
         });
 
-        // Process day by day
+        // Process day by day using O(1) day lookup
         while (currentDate <= endDate) {
-            const daysChallans = challans.filter(c =>
-                startOfDay(new Date(c.date)).getTime() === startOfDay(currentDate).getTime()
-            );
+            const daysChallans = challansByDay.get(startOfDay(currentDate).getTime());
 
-            if (daysChallans.length > 0) {
+            if (daysChallans && daysChallans.length > 0) {
                 // Calculate net change per material for this day
                 const dailyChange = new Map<string, number>();
 

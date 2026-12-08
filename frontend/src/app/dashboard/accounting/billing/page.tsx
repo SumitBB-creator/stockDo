@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { format, subMonths, addMonths } from 'date-fns';
 import { ChevronLeft, ChevronRight, Eye, Loader2, XCircle, Printer } from 'lucide-react';
@@ -17,6 +17,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { fetchUnbilledCustomers, fetchBillsByMonth, finalizeBills, cancelBill } from '@/lib/api';
 import { useToast } from '@/components/ui/use-toast';
 import { formatCustomerAddress } from '@/lib/utils';
+import { useBillingCacheStore, getBillingMonthKey } from '@/store/billing-cache-store';
 
 export default function MonthlyBillingPage() {
     const [selectedDate, setSelectedDate] = useState(new Date());
@@ -24,34 +25,117 @@ export default function MonthlyBillingPage() {
     const [unbilledCustomers, setUnbilledCustomers] = useState<any[]>([]);
     const [preparedBills, setPreparedBills] = useState<any[]>([]);
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-    const [loading, setLoading] = useState(false);
+    const [loadingUnbilled, setLoadingUnbilled] = useState(false);
+    const [loadingPrepared, setLoadingPrepared] = useState(false);
     const [finalizing, setFinalizing] = useState(false);
     const { toast } = useToast();
+    const abortControllerRef = useRef<AbortController | null>(null);
 
     const month = selectedDate.getMonth() + 1;
     const year = selectedDate.getFullYear();
 
-    useEffect(() => {
-        loadData();
-        setSelectedIds(new Set());
-    }, [month, year]);
+    const prefetchAdjacentMonth = useCallback(async (baseDate: Date) => {
+        const prev = subMonths(baseDate, 1);
+        const pMonth = prev.getMonth() + 1;
+        const pYear = prev.getFullYear();
+        const prevKey = getBillingMonthKey(pMonth, pYear);
+        const cache = useBillingCacheStore.getState();
+        const existing = cache.byMonth[prevKey];
 
-    const loadData = async () => {
-        setLoading(true);
-        try {
-            const [unbilled, bills] = await Promise.all([
-                fetchUnbilledCustomers(month, year),
-                fetchBillsByMonth(month, year),
-            ]);
-            setUnbilledCustomers(unbilled);
-            // Filter out cancelled bills for the "prepared" tab
-            setPreparedBills(bills.filter((b: any) => b.status !== 'CANCELLED'));
-        } catch (error) {
-            console.error('Failed to load billing data:', error);
-        } finally {
-            setLoading(false);
+        if (!existing?.prepared) {
+            fetchBillsByMonth(pMonth, pYear)
+                .then((bills) => {
+                    useBillingCacheStore.getState().setPrepared(
+                        prevKey,
+                        bills.filter((b: any) => b.status !== 'CANCELLED')
+                    );
+                })
+                .catch(() => { /* ignore background prefetch error */ });
         }
-    };
+        if (!existing?.unbilled) {
+            fetchUnbilledCustomers(pMonth, pYear)
+                .then((unbilled) => {
+                    useBillingCacheStore.getState().setUnbilled(prevKey, unbilled);
+                })
+                .catch(() => { /* ignore background prefetch error */ });
+        }
+    }, []);
+
+    const loadData = useCallback((targetMonth = month, targetYear = year, targetDate = selectedDate) => {
+        abortControllerRef.current?.abort();
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        const monthKey = getBillingMonthKey(targetMonth, targetYear);
+        const cached = useBillingCacheStore.getState().byMonth[monthKey];
+
+        // Immediately hydrate from cache if available (stale-while-revalidate)
+        if (cached?.unbilled) {
+            setUnbilledCustomers(cached.unbilled);
+            setLoadingUnbilled(false);
+        } else {
+            setUnbilledCustomers([]);
+            setLoadingUnbilled(true);
+        }
+
+        if (cached?.prepared) {
+            setPreparedBills(cached.prepared);
+            setLoadingPrepared(false);
+        } else {
+            setPreparedBills([]);
+            setLoadingPrepared(true);
+        }
+
+        let unbilledDone = false;
+        let preparedDone = false;
+        const maybePrefetch = () => {
+            if (unbilledDone && preparedDone && !controller.signal.aborted) {
+                prefetchAdjacentMonth(targetDate);
+            }
+        };
+
+        // Fire both tabs independently so neither blocks the other
+        fetchUnbilledCustomers(targetMonth, targetYear, controller.signal)
+            .then((unbilled) => {
+                if (controller.signal.aborted) return;
+                setUnbilledCustomers(unbilled);
+                useBillingCacheStore.getState().setUnbilled(monthKey, unbilled);
+                unbilledDone = true;
+                maybePrefetch();
+            })
+            .catch((error: any) => {
+                if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+                console.error('Failed to load unbilled customers:', error);
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setLoadingUnbilled(false);
+            });
+
+        fetchBillsByMonth(targetMonth, targetYear, controller.signal)
+            .then((bills) => {
+                if (controller.signal.aborted) return;
+                const activeBills = bills.filter((b: any) => b.status !== 'CANCELLED');
+                setPreparedBills(activeBills);
+                useBillingCacheStore.getState().setPrepared(monthKey, activeBills);
+                preparedDone = true;
+                maybePrefetch();
+            })
+            .catch((error: any) => {
+                if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+                console.error('Failed to load prepared bills:', error);
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setLoadingPrepared(false);
+            });
+    }, [month, year, selectedDate, prefetchAdjacentMonth]);
+
+    useEffect(() => {
+        loadData(month, year, selectedDate);
+        setSelectedIds(new Set());
+        return () => {
+            abortControllerRef.current?.abort();
+        };
+    }, [month, year]);
 
     const handleSelectAll = (checked: boolean) => {
         if (activeTab === 'unprepared') {
@@ -109,6 +193,7 @@ export default function MonthlyBillingPage() {
     const prevMonth = subMonths(selectedDate, 1);
     const nextMonth = addMonths(selectedDate, 1);
     const currentList = activeTab === 'unprepared' ? unbilledCustomers : preparedBills;
+    const isCurrentTabLoading = activeTab === 'unprepared' ? loadingUnbilled : loadingPrepared;
 
     const customerAddress = (customer: any) => {
         const parts = [];
@@ -205,7 +290,7 @@ export default function MonthlyBillingPage() {
                         </TableRow>
                     </TableHeader>
                     <TableBody>
-                        {loading ? (
+                        {isCurrentTabLoading ? (
                             <TableRow>
                                 <TableCell colSpan={activeTab === 'prepared' ? 8 : 5} className="h-24 text-center">
                                     <div className="flex justify-center items-center gap-2">
