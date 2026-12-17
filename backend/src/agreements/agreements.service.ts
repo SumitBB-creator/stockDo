@@ -7,30 +7,69 @@ import { UpdateAgreementDto } from './dto/update-agreement.dto';
 export class AgreementsService {
     constructor(private prisma: PrismaService) { }
 
+    private async generateNextAgreementId(): Promise<string> {
+        const existingAgreements = await this.prisma.agreement.findMany({
+            select: { agreementId: true },
+        });
+
+        let maxNumber = 0;
+        for (const a of existingAgreements) {
+            const match = a.agreementId?.match(/^AGRMT-(\d+)$/);
+            if (match) {
+                const num = parseInt(match[1], 10);
+                if (!isNaN(num) && num > maxNumber) {
+                    maxNumber = num;
+                }
+            }
+        }
+
+        return `AGRMT-${String(maxNumber + 1).padStart(6, '0')}`;
+    }
+
+    private isAgreementIdUniqueViolation(error: any): boolean {
+        if (error?.code !== 'P2002') return false;
+        const target = error?.meta?.target;
+        if (Array.isArray(target)) {
+            return target.includes('agreement_id') || target.includes('agreementId');
+        }
+        if (typeof target === 'string') {
+            return target.includes('agreement_id') || target.includes('agreementId');
+        }
+        return true;
+    }
+
     async create(createAgreementDto: CreateAgreementDto) {
         const { items, ...agreementData } = createAgreementDto;
+        const maxAttempts = 5;
 
-        // Generate Agreement ID logic (e.g., AGRMT-0001)
-        const count = await this.prisma.agreement.count();
-        const agreementId = `AGRMT-${String(count + 1).padStart(6, '0')}`;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            const agreementId = await this.generateNextAgreementId();
 
-        return this.prisma.agreement.create({
-            data: {
-                ...agreementData,
-                agreementId,
-                items: {
-                    create: items,
-                },
-            },
-            include: {
-                items: {
+            try {
+                return await this.prisma.agreement.create({
+                    data: {
+                        ...agreementData,
+                        agreementId,
+                        items: {
+                            create: items,
+                        },
+                    },
                     include: {
-                        material: true
-                    }
-                },
-                customer: true,
-            },
-        });
+                        items: {
+                            include: {
+                                material: true
+                            }
+                        },
+                        customer: true,
+                    },
+                });
+            } catch (error: any) {
+                if (this.isAgreementIdUniqueViolation(error) && attempt < maxAttempts) {
+                    continue;
+                }
+                throw error;
+            }
+        }
     }
 
     findAll(status?: string) {
