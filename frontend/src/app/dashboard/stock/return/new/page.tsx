@@ -156,6 +156,16 @@ export default function CreateReturnPage() {
         }, 50);
     };
 
+    const handleRowTabAppend = (e: React.KeyboardEvent, rowIndex: number) => {
+        if (e.key === 'Tab' && !e.shiftKey && rowIndex === fields.length - 1) {
+            const matId = form.getValues(`items.${rowIndex}.materialId`);
+            if (matId) {
+                e.preventDefault();
+                handleAppendItem();
+            }
+        }
+    };
+
     useEffect(() => {
         loadInitialData();
     }, []);
@@ -512,6 +522,7 @@ export default function CreateReturnPage() {
                                         const totalEntered = returnedQty + shortQty; // damageQty is part of returnedQty
                                         const balanceQty = maxQty > 0 ? Math.max(0, maxQty - totalEntered) : 0;
                                         const frozenQty = form.watch(`items.${index}.frozenQuantity`) || 0;
+                                        const isShortDisabled = returnedQty >= maxQty && maxQty > 0;
 
                                         // We calculate frozen quantity dynamically
                                         const handleQtyChange = (fieldName: "quantity" | "damageQuantity" | "shortQuantity", val: any) => {
@@ -591,6 +602,11 @@ export default function CreateReturnPage() {
                                                                         {...field}
                                                                         value={field.value ?? ''}
                                                                         onChange={e => handleQtyChange('damageQuantity', e.target.value)}
+                                                                        onKeyDown={e => {
+                                                                            if (isShortDisabled) {
+                                                                                handleRowTabAppend(e, index);
+                                                                            }
+                                                                        }}
                                                                     />
                                                                 </FormControl>
                                                                 <FormMessage />
@@ -609,16 +625,9 @@ export default function CreateReturnPage() {
                                                                         type="number"
                                                                         {...field}
                                                                         value={field.value ?? ''}
-                                                                        disabled={returnedQty >= maxQty && maxQty > 0}
+                                                                        disabled={isShortDisabled}
                                                                         onChange={e => handleQtyChange('shortQuantity', e.target.value)}
-                                                                        onKeyDown={e => {
-                                                                            if (e.key === 'Tab' && !e.shiftKey && index === fields.length - 1) {
-                                                                                const matId = form.getValues(`items.${index}.materialId`);
-                                                                                if (matId) {
-                                                                                    handleAppendItem();
-                                                                                }
-                                                                            }
-                                                                        }}
+                                                                        onKeyDown={e => handleRowTabAppend(e, index)}
                                                                     />
                                                                 </FormControl>
                                                                 <FormMessage />
