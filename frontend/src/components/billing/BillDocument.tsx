@@ -274,10 +274,37 @@ interface BillDocumentProps {
     bill: any;
     company: any;
     logoUrl: string | null;
+    isEstimated?: boolean;
 }
 
-export const BillPage: React.FC<BillDocumentProps> = ({ bill, company, logoUrl }) => (
+export const BillPage: React.FC<BillDocumentProps> = ({ bill, company, logoUrl, isEstimated = false }) => (
     <Page size="A4" style={[styles.page, { paddingBottom: 220, backgroundColor: '#ffffff' }]}>
+        {isEstimated && (
+            <View
+                fixed
+                style={{
+                    position: 'absolute',
+                    top: 320,
+                    left: 0,
+                    right: 0,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: 0.1,
+                }}
+            >
+                <Text
+                    style={{
+                        fontSize: 54,
+                        fontFamily: 'Helvetica-Bold',
+                        color: '#B91C1C',
+                        transform: 'rotate(-32deg)',
+                        letterSpacing: 4,
+                    }}
+                >
+                    ESTIMATED BILL
+                </Text>
+            </View>
+        )}
         <View style={{ paddingHorizontal: 40, paddingTop: 10 }}>
             <View fixed>
                 {/* Top Info Bar */}
@@ -287,11 +314,11 @@ export const BillPage: React.FC<BillDocumentProps> = ({ bill, company, logoUrl }
                     alignItems: 'center',
                     padding: 4,
                     borderBottomWidth: 1,
-                    borderBottomColor: '#000000',
+                    borderBottomColor: isEstimated ? '#B91C1C' : '#000000',
                     marginBottom: 10,
                 }}>
-                    <Text style={{ fontSize: 10, fontFamily: 'Helvetica-Bold', color: '#111827' }}>
-                        TAX INVOICE
+                    <Text style={{ fontSize: 10, fontFamily: 'Helvetica-Bold', color: isEstimated ? '#B91C1C' : '#111827' }}>
+                        {isEstimated ? 'ESTIMATED BILL' : 'TAX INVOICE'}
                     </Text>
                 </View>
                 {/* Header */}
@@ -311,7 +338,22 @@ export const BillPage: React.FC<BillDocumentProps> = ({ bill, company, logoUrl }
                         {logoUrl && (
                             <Image style={styles.logo} src={logoUrl} />
                         )}
-                        <Text style={styles.title}>Invoice</Text>
+                        <Text style={styles.title}>{isEstimated ? 'Estimate' : 'Invoice'}</Text>
+                        {isEstimated && (
+                            <View style={{
+                                marginTop: 4,
+                                paddingHorizontal: 8,
+                                paddingVertical: 3,
+                                borderWidth: 1.5,
+                                borderColor: '#B91C1C',
+                                borderRadius: 4,
+                                backgroundColor: '#FEF2F2',
+                            }}>
+                                <Text style={{ fontSize: 8, fontFamily: 'Helvetica-Bold', color: '#B91C1C', letterSpacing: 1 }}>
+                                    ESTIMATED BILL
+                                </Text>
+                            </View>
+                        )}
                     </View>
                 </View>
 
@@ -367,21 +409,29 @@ export const BillPage: React.FC<BillDocumentProps> = ({ bill, company, logoUrl }
                                     </View>
                                     <View style={[styles.metaSection, { width: '40%', borderWidth: 1, borderColor: '#1E40AF', borderTopLeftRadius: 5, borderTopRightRadius: 5, overflow: 'hidden' }]}>
                                         <View style={styles.sectionHeader}>
-                                            <Text style={styles.sectionHeaderText}>INVOICE DETAILS</Text>
+                                            <Text style={styles.sectionHeaderText}>
+                                                {isEstimated ? 'ESTIMATE DETAILS' : 'INVOICE DETAILS'}
+                                            </Text>
                                         </View>
                                         <View style={{ padding: 10, paddingTop: 6, width: '100%' }}>
                                             <View style={[styles.metaRow, { justifyContent: 'flex-start' }]}>
-                                                <Text style={[styles.metaLabel, { textAlign: 'left', width: 75 }]}>Invoice No</Text>
+                                                <Text style={[styles.metaLabel, { textAlign: 'left', width: 75 }]}>
+                                                    {isEstimated ? 'Estimate No' : 'Invoice No'}
+                                                </Text>
                                                 <Text style={{ fontSize: 9, fontFamily: 'Helvetica', color: '#111827', width: 10 }}>:</Text>
                                                 <Text style={[styles.metaValue, { textAlign: 'left', flex: 1, width: 'auto' }]}>{bill.billNumber}</Text>
                                             </View>
                                             <View style={[styles.metaRow, { justifyContent: 'flex-start' }]}>
-                                                <Text style={[styles.metaLabel, { textAlign: 'left', width: 75 }]}>Invoice Date</Text>
+                                                <Text style={[styles.metaLabel, { textAlign: 'left', width: 75 }]}>
+                                                    {isEstimated ? 'Estimate Date' : 'Invoice Date'}
+                                                </Text>
                                                 <Text style={{ fontSize: 9, fontFamily: 'Helvetica', color: '#111827', width: 10 }}>:</Text>
                                                 <Text style={[styles.metaValue, { textAlign: 'left', flex: 1, width: 'auto' }]}>{format(new Date(bill.dateTo), 'dd/MM/yyyy')}</Text>
                                             </View>
                                             <View style={[styles.metaRow, { justifyContent: 'flex-start' }]}>
-                                                <Text style={[styles.metaLabel, { textAlign: 'left', width: 75 }]}>Invoice Period</Text>
+                                                <Text style={[styles.metaLabel, { textAlign: 'left', width: 75 }]}>
+                                                    {isEstimated ? 'Estimate Period' : 'Invoice Period'}
+                                                </Text>
                                                 <Text style={{ fontSize: 9, fontFamily: 'Helvetica', color: '#111827', width: 10 }}>:</Text>
                                                 <Text style={[styles.metaValue, { textAlign: 'left', flex: 1, width: 'auto' }]}>{format(new Date(bill.dateFrom), 'dd/MM/yyyy')} to {format(new Date(bill.dateTo), 'dd/MM/yyyy')}</Text>
                                             </View>
@@ -580,9 +630,9 @@ export const BillPage: React.FC<BillDocumentProps> = ({ bill, company, logoUrl }
     </Page>
 );
 
-const BillDocument: React.FC<BillDocumentProps> = ({ bill, company, logoUrl }) => (
+const BillDocument: React.FC<BillDocumentProps> = ({ bill, company, logoUrl, isEstimated = false }) => (
     <Document>
-        <BillPage bill={bill} company={company} logoUrl={logoUrl} />
+        <BillPage bill={bill} company={company} logoUrl={logoUrl} isEstimated={isEstimated} />
     </Document>
 );
 
