@@ -15,6 +15,7 @@ export interface AutocompleteItem {
 }
 
 interface AutocompleteProps {
+    id?: string;
     items: AutocompleteItem[];
     value?: string;
     onChange: (value: string) => void;
@@ -26,6 +27,7 @@ interface AutocompleteProps {
 }
 
 export const Autocomplete = React.forwardRef<HTMLInputElement, AutocompleteProps>(({
+    id,
     items,
     value,
     onChange,
@@ -38,7 +40,10 @@ export const Autocomplete = React.forwardRef<HTMLInputElement, AutocompleteProps
     const [open, setOpen] = React.useState(false)
     const [searchQuery, setSearchQuery] = React.useState("")
     const [isFocused, setIsFocused] = React.useState(false)
+    const [highlightedIndex, setHighlightedIndex] = React.useState(0)
     const anchorRef = React.useRef<HTMLDivElement>(null)
+    const itemRefs = React.useRef<(HTMLLIElement | null)[]>([])
+    const justSelectedRef = React.useRef(false)
 
     const getFullText = (item: AutocompleteItem) => {
         return [item.label, item.subLabel, item.tertiaryLabel]
@@ -87,11 +92,71 @@ export const Autocomplete = React.forwardRef<HTMLInputElement, AutocompleteProps
         }
     }, [shouldShowDropdown])
 
+    // Reset highlighted index when filtered list changes or dropdown opens
+    React.useEffect(() => {
+        const firstEnabled = filteredItems.findIndex(
+            (item) => !(isOptionDisabled && isOptionDisabled(item.value))
+        );
+        setHighlightedIndex(firstEnabled >= 0 ? firstEnabled : 0);
+    }, [filteredItems, isOptionDisabled])
+
+    // Keep highlighted option visible when navigating via keyboard
+    React.useEffect(() => {
+        if (open && itemRefs.current[highlightedIndex]) {
+            itemRefs.current[highlightedIndex]?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [open, highlightedIndex])
+
     const handleSelect = (item: AutocompleteItem) => {
+        justSelectedRef.current = true
         onChange(item.value)
         setSearchQuery(getFullText(item))
         setOpen(false)
         setIsFocused(false)
+    }
+
+    const moveHighlight = (step: 1 | -1) => {
+        if (filteredItems.length === 0) return;
+        let next = highlightedIndex;
+        for (let i = 0; i < filteredItems.length; i++) {
+            next = (next + step + filteredItems.length) % filteredItems.length;
+            const candidate = filteredItems[next];
+            if (!(isOptionDisabled && isOptionDisabled(candidate.value))) {
+                setHighlightedIndex(next);
+                return;
+            }
+        }
+    }
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (!open && searchQuery.length >= 1) {
+                setOpen(true);
+            } else if (open) {
+                moveHighlight(1);
+            }
+        } else if (e.key === 'ArrowUp') {
+            if (open) {
+                e.preventDefault();
+                moveHighlight(-1);
+            }
+        } else if (e.key === 'Enter') {
+            if (open && filteredItems.length > 0) {
+                e.preventDefault();
+                const targetItem = filteredItems[highlightedIndex] || filteredItems[0];
+                if (targetItem && !(isOptionDisabled && isOptionDisabled(targetItem.value))) {
+                    handleSelect(targetItem);
+                }
+            }
+        } else if (e.key === 'Escape') {
+            if (open) {
+                e.preventDefault();
+                setOpen(false);
+                setIsFocused(false);
+                revertSearchQuery();
+            }
+        }
     }
 
     const revertSearchQuery = React.useCallback(() => {
@@ -117,17 +182,30 @@ export const Autocomplete = React.forwardRef<HTMLInputElement, AutocompleteProps
             <PopoverAnchor asChild>
                 <div ref={anchorRef} className={cn("relative w-full", className)}>
                     <Input
+                        id={id}
                         ref={ref}
                         type="text"
                         placeholder={placeholder}
                         value={searchQuery}
                         onChange={(e: any) => {
+                            justSelectedRef.current = false
                             setSearchQuery(e.target.value)
+                            setIsFocused(true)
                             if (!open && e.target.value.length >= 1) {
                                 setOpen(true)
                             }
                         }}
                         onFocus={() => setIsFocused(true)}
+                        onBlur={() => {
+                            setIsFocused(false)
+                            setOpen(false)
+                            if (justSelectedRef.current) {
+                                justSelectedRef.current = false
+                                return
+                            }
+                            revertSearchQuery()
+                        }}
+                        onKeyDown={handleKeyDown}
                         disabled={disabled}
                         className={cn("w-full pr-8", (open && filteredItems.length > 0) && "rounded-b-none")}
                     />
@@ -152,33 +230,42 @@ export const Autocomplete = React.forwardRef<HTMLInputElement, AutocompleteProps
                         </div>
                     ) : (
                         <ul className="w-full">
-                            {filteredItems.map(item => (
-                                <li
-                                    key={item.value}
-                                    onMouseDown={(e) => {
-                                        // prevent default to keep input focus if desired, or just let click happen
-                                        e.preventDefault();
-                                        if (isOptionDisabled && isOptionDisabled(item.value)) return;
-                                        handleSelect(item);
-                                    }}
-                                    className={cn(
-                                        "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground",
-                                        isOptionDisabled && isOptionDisabled(item.value) && "opacity-50 cursor-not-allowed"
-                                    )}
-                                >
-                                    <Check
+                            {filteredItems.map((item, index) => {
+                                const isDisabled = Boolean(isOptionDisabled && isOptionDisabled(item.value));
+                                const isHighlighted = index === highlightedIndex && !isDisabled;
+                                return (
+                                    <li
+                                        key={item.value}
+                                        ref={(el) => { itemRefs.current[index] = el; }}
+                                        onMouseEnter={() => {
+                                            if (!isDisabled) setHighlightedIndex(index);
+                                        }}
+                                        onMouseDown={(e) => {
+                                            // prevent default to keep input focus if desired, or just let click happen
+                                            e.preventDefault();
+                                            if (isDisabled) return;
+                                            handleSelect(item);
+                                        }}
                                         className={cn(
-                                            "mr-2 h-4 w-4",
-                                            value === item.value ? "opacity-100" : "opacity-0"
+                                            "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none",
+                                            isHighlighted ? "bg-accent text-accent-foreground" : "hover:bg-accent hover:text-accent-foreground",
+                                            isDisabled && "opacity-50 cursor-not-allowed"
                                         )}
-                                    />
-                                    <div className="flex flex-col">
-                                        <span className="font-medium text-foreground">{item.label}</span>
-                                        {item.subLabel && <span className="text-xs text-muted-foreground">{item.subLabel}</span>}
-                                        {item.tertiaryLabel && <span className="text-xs text-muted-foreground">{item.tertiaryLabel}</span>}
-                                    </div>
-                                </li>
-                            ))}
+                                    >
+                                        <Check
+                                            className={cn(
+                                                "mr-2 h-4 w-4",
+                                                value === item.value ? "opacity-100" : "opacity-0"
+                                            )}
+                                        />
+                                        <div className="flex flex-col">
+                                            <span className="font-medium text-foreground">{item.label}</span>
+                                            {item.subLabel && <span className="text-xs text-muted-foreground">{item.subLabel}</span>}
+                                            {item.tertiaryLabel && <span className="text-xs text-muted-foreground">{item.tertiaryLabel}</span>}
+                                        </div>
+                                    </li>
+                                );
+                            })}
                         </ul>
                     )}
                 </div>

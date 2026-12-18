@@ -35,7 +35,6 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { cn, formatCustomerAddress } from '@/lib/utils';
-import { InlineCombobox } from '@/components/ui/inline-combobox';
 import { Autocomplete } from '@/components/ui/autocomplete';
 import { fetchCustomers, fetchAgreements, createChallan, fetchCustomerStock, fetchNextChallanNumber } from '@/lib/api';
 import { useToast } from '@/components/ui/use-toast';
@@ -129,30 +128,22 @@ export default function CreateReturnPage() {
 
     const handleAppendItem = () => {
         const currentItems = form.getValues('items') || [];
-        const usedMaterialIds = currentItems.map(item => item.materialId).filter(Boolean);
-        
-        const nextPending = customerStock.find((s: any) => s.quantity > 0 && !usedMaterialIds.includes(s.materialId));
-        
+
         const newItem = { 
-            materialId: nextPending ? nextPending.materialId : '', 
+            materialId: '', 
             quantity: undefined,
             damageQuantity: undefined,
             shortQuantity: undefined,
             frozenQuantity: undefined,
-            maxQuantity: nextPending ? nextPending.quantity : undefined
+            maxQuantity: undefined
         };
 
         const newIndex = currentItems.length;
         append(newItem);
         
         setTimeout(() => {
-            if (nextPending) {
-                const qtyInput = document.querySelector(`input[name="items.${newIndex}.quantity"]`) as HTMLElement;
-                if (qtyInput) qtyInput.focus();
-            } else {
-                const comboboxBtn = document.getElementById(`material-combobox-${newIndex}`);
-                if (comboboxBtn) comboboxBtn.focus();
-            }
+            const materialInput = document.getElementById(`material-combobox-${newIndex}`);
+            if (materialInput) materialInput.focus();
         }, 50);
     };
 
@@ -203,29 +194,25 @@ export default function CreateReturnPage() {
             const stock = await fetchCustomerStock(customerId);
             setCustomerStock(stock);
 
-            // Transform for Combobox
+            // Transform for Autocomplete (keep only customer's challan stock materials)
             const materials = stock.map((s: any) => ({
                 value: s.materialId,
-                label: `${s.materialName} (Qty: ${s.quantity})`,
-                subLabel: `Available: ${s.quantity}`,
+                label: s.materialName,
                 maxQty: s.quantity
             }));
             setAvailableMaterials(materials);
 
-            // Auto-select first material if available and items is empty
+            // Initialize one blank item row so the material input starts empty
             const currentItems = form.getValues("items") || [];
             if (currentItems.length === 0 && stock.length > 0) {
-                const firstPending = stock.find((s: any) => s.quantity > 0);
-                if (firstPending) {
-                    form.setValue("items", [{
-                        materialId: firstPending.materialId,
-                        quantity: undefined,
-                        damageQuantity: undefined,
-                        shortQuantity: undefined,
-                        frozenQuantity: undefined,
-                        maxQuantity: firstPending.quantity
-                    }]);
-                }
+                form.setValue("items", [{
+                    materialId: '',
+                    quantity: undefined,
+                    damageQuantity: undefined,
+                    shortQuantity: undefined,
+                    frozenQuantity: undefined,
+                    maxQuantity: undefined
+                }]);
             }
 
             // Auto-select latest active agreement if possible, or just filter agreements
@@ -558,12 +545,13 @@ export default function CreateReturnPage() {
                                                         render={({ field }) => (
                                                             <FormItem>
                                                                 <FormControl>
-                                                                    <InlineCombobox
+                                                                    <Autocomplete
                                                                         id={`material-combobox-${index}`}
                                                                         items={availableMaterials}
                                                                         value={field.value}
                                                                         onChange={field.onChange}
-                                                                        placeholder="Select Material..."
+                                                                        placeholder="Search Material..."
+                                                                        emptyMessage="No matching material found."
                                                                     />
                                                                 </FormControl>
                                                                 <FormMessage />
