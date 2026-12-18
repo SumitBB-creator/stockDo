@@ -321,7 +321,7 @@ export default function MonthlyBillingPage() {
                             </TableRow>
                         ) : activeTab === 'unprepared' ? (
                             unbilledCustomers.map((item, index) => (
-                                <TableRow key={item.customerId} className="hover:bg-muted/50 transition-colors">
+                                <TableRow key={item.customerId} className="text-red-600 dark:text-red-500 hover:bg-red-50/50 dark:hover:bg-red-950/20 transition-colors">
                                     <TableCell>
                                         <Checkbox
                                             checked={selectedIds.has(item.customerId)}
@@ -331,7 +331,7 @@ export default function MonthlyBillingPage() {
                                     <TableCell className="font-medium">{index + 1}</TableCell>
                                     <TableCell>
                                         <div className="font-medium">{item.customer?.name}</div>
-                                        <div className="text-xs text-muted-foreground truncate max-w-[400px]">
+                                        <div className="text-xs opacity-80 truncate max-w-[400px]">
                                             {customerAddress(item.customer)}
                                         </div>
                                     </TableCell>
@@ -341,7 +341,7 @@ export default function MonthlyBillingPage() {
                             ))
                         ) : (
                             preparedBills.map((bill, index) => (
-                                <TableRow key={bill.id} className="hover:bg-muted/50 transition-colors">
+                                <TableRow key={bill.id} className="text-green-600 dark:text-green-500 hover:bg-green-50/50 dark:hover:bg-green-950/20 transition-colors">
                                     <TableCell>
                                         <Checkbox
                                             checked={selectedIds.has(bill.id)}
@@ -351,7 +351,7 @@ export default function MonthlyBillingPage() {
                                     <TableCell className="font-medium">{index + 1}</TableCell>
                                     <TableCell>
                                         <div className="font-medium">{bill.customer?.name}</div>
-                                        <div className="text-xs text-muted-foreground truncate max-w-[400px]">
+                                        <div className="text-xs opacity-80 truncate max-w-[400px]">
                                             {customerAddress(bill.customer)}
                                         </div>
                                     </TableCell>
@@ -366,7 +366,7 @@ export default function MonthlyBillingPage() {
                                     <TableCell className="text-right">
                                         <div className="flex justify-end gap-1">
                                             <Link href={`/dashboard/accounting/billing/${bill.id}`}>
-                                                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" title="View Bill">
+                                                <Button variant="ghost" size="icon" className="h-8 w-8 text-green-600 dark:text-green-500 hover:text-green-700 hover:bg-green-50 dark:hover:bg-green-950" title="View Bill">
                                                     <Eye className="h-4 w-4" />
                                                 </Button>
                                             </Link>
